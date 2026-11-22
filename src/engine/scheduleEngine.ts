@@ -1,0 +1,725 @@
+export type TaskType =
+  | 'high_energy'
+  | 'break'
+  | 'physical'
+  | 'creative'
+  | 'low_energy'
+  | 'admin'
+  | 'social';
+
+export interface ScheduleItem {
+  id: string;
+  title: string;
+  startTime: string;
+  endTime: string;
+  duration: number;
+  type: TaskType;
+  isFlexible: boolean;
+  done?: boolean;
+}
+
+export interface PlanDraft {
+  greeting: string;
+  schedule: ScheduleItem[];
+  backlog: string[];
+}
+
+export const TASK_TYPES: TaskType[] = [
+  'high_energy',
+  'break',
+  'physical',
+  'creative',
+  'low_energy',
+  'admin',
+  'social',
+];
+
+export const PX_PER_MIN = 2.15;
+export const SAMPLE_PROMPT =
+  '上午喝杯咖啡顺便把 VaaS 监控大盘的那个 Bug 查一下，下午想去地下室练一小时爵士舞，晚上得搭一下画画 App 的线稿覆盖逻辑，中间如果有空就看会儿书摘抄点生词。';
+
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+
+export function formatDate(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+export function addDays(iso: string, days: number): string {
+  const [year, month, day] = iso.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() + days);
+  return formatDate(date);
+}
+
+export function formatDayLabel(iso: string, today = formatDate(new Date())): string {
+  const [year, month, day] = iso.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  const prefix =
+    iso === today ? '今天 · ' : iso === addDays(today, 1) ? '明天 · ' : iso === addDays(today, -1) ? '昨天 · ' : '';
+  return `${prefix}${month}月${day}日 周${WEEKDAYS[date.getDay()]}`;
+}
+
+export function timeToMinutes(value: string): number {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!match) return 9 * 60;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+export function minutesToTime(total: number): string {
+  const day = 24 * 60;
+  const wrapped = ((Math.round(total) % day) + day) % day;
+  const hours = Math.floor(wrapped / 60);
+  const minutes = wrapped % 60;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+export function snapMinutes(value: number, step = 15): number {
+  return Math.round(value / step) * step;
+}
+
+function alignForward(value: number): number {
+  return Math.ceil(value / 15) * 15;
+}
+
+export function snapDeltaMinutes(translationY: number): number {
+  return Math.round(translationY / PX_PER_MIN / 15) * 15;
+}
+
+export function planningEarliest(iso: string, now = new Date()): number {
+  if (iso !== formatDate(now)) return 8 * 60;
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  return Math.min(22 * 60 + 30, Math.max(8 * 60, snapMinutes(minutes + 15)));
+}
+
+export function uid(prefix = 'id'): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-3)}`;
+}
+
+export function shiftItem(item: ScheduleItem, delta: number): ScheduleItem {
+  const start = timeToMinutes(item.startTime) + delta;
+  return {
+    ...item,
+    startTime: minutesToTime(start),
+    endTime: minutesToTime(start + item.duration),
+  };
+}
+
+export function dragLimits(schedule: ScheduleItem[], index: number, bufferMinutes: number) {
+  const current = schedule[index];
+  const start = timeToMinutes(current.startTime);
+  const previous = index > 0 ? schedule[index - 1] : undefined;
+  const gap = previous && previous.type !== 'break' && current.type !== 'break' ? bufferMinutes : 0;
+  const minStart = previous ? timeToMinutes(previous.endTime) + gap : 7 * 60;
+  const maxStart = 23 * 60 + 30 - current.duration;
+  return { minDelta: minStart - start, maxDelta: Math.max(0, maxStart - start) };
+}
+
+export function moveItemBy(
+  schedule: ScheduleItem[],
+  index: number,
+  deltaMinutes: number,
+  bufferMinutes: number,
+): { schedule: ScheduleItem[]; appliedDelta: number } {
+  if (index < 0 || index >= schedule.length) return { schedule, appliedDelta: 0 };
+  const { minDelta, maxDelta } = dragLimits(schedule, index, bufferMinutes);
+  const applied = Math.max(minDelta, Math.min(maxDelta, deltaMinutes));
+  if (applied === 0) return { schedule, appliedDelta: 0 };
+  return {
+    schedule: schedule.map((item, itemIndex) => (itemIndex >= index ? shiftItem(item, applied) : item)),
+    appliedDelta: applied,
+  };
+}
+
+export function resizeLimits(item: ScheduleItem) {
+  const maxByDay = 23 * 60 + 30 - timeToMinutes(item.startTime);
+  return { min: 15, max: Math.max(15, Math.min(180, maxByDay)) };
+}
+
+export function resizeItem(schedule: ScheduleItem[], index: number, newDuration: number): ScheduleItem[] {
+  const item = schedule[index];
+  if (!item) return schedule;
+  const limits = resizeLimits(item);
+  const duration = Math.max(limits.min, Math.min(limits.max, snapMinutes(newDuration)));
+  const delta = duration - item.duration;
+  if (delta === 0) return schedule;
+  return schedule.map((entry, entryIndex) => {
+    if (entryIndex < index) return entry;
+    if (entryIndex === index) {
+      const start = timeToMinutes(entry.startTime);
+      return { ...entry, duration, endTime: minutesToTime(start + duration) };
+    }
+    return shiftItem(entry, delta);
+  });
+}
+
+export function removeItem(schedule: ScheduleItem[], index: number): ScheduleItem[] {
+  if (index < 0 || index >= schedule.length) return schedule;
+  const delta = -schedule[index].duration;
+  return schedule
+    .filter((_, itemIndex) => itemIndex !== index)
+    .map((item, itemIndex) => (itemIndex >= index ? shiftItem(item, delta) : item));
+}
+
+export function findOverlap(schedule: ScheduleItem[]): string | null {
+  for (let index = 1; index < schedule.length; index += 1) {
+    if (timeToMinutes(schedule[index].startTime) < timeToMinutes(schedule[index - 1].endTime)) {
+      return `${schedule[index - 1].title} 与 ${schedule[index].title} 叠在一起了`;
+    }
+  }
+  return null;
+}
+
+export function timelineBounds(schedule: ScheduleItem[]): { origin: number; end: number } {
+  if (schedule.length === 0) return { origin: 8 * 60, end: 18 * 60 };
+  const first = Math.min(...schedule.map((item) => timeToMinutes(item.startTime)));
+  const last = Math.max(...schedule.map((item) => timeToMinutes(item.endTime)));
+  const origin = Math.max(7 * 60, Math.floor((first - 20) / 60) * 60);
+  const end = Math.min(23 * 60, Math.max(origin + 180, Math.ceil((last + 40) / 60) * 60));
+  return { origin, end };
+}
+
+export function monthGrid(year: number, month: number): Array<{ iso: string } | null> {
+  const offset = (new Date(year, month, 1).getDay() + 6) % 7;
+  const days = new Date(year, month + 1, 0).getDate();
+  const cells: Array<{ iso: string } | null> = [];
+  for (let index = 0; index < offset; index += 1) cells.push(null);
+  for (let day = 1; day <= days; day += 1) cells.push({ iso: formatDate(new Date(year, month, day)) });
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
+
+export function nextId(schedule: ScheduleItem[], prefix: 'task' | 'buffer'): string {
+  const used = schedule.map((item) => {
+    const match = new RegExp(`^${prefix}_(\\d+)$`).exec(item.id);
+    return match ? Number(match[1]) : 0;
+  });
+  return `${prefix}_${Math.max(0, ...used) + 1}`;
+}
+
+export function nextOpenStart(
+  schedule: ScheduleItem[],
+  earliest: number,
+  duration: number,
+  bufferMinutes: number,
+): number {
+  let cursor = snapMinutes(Math.max(earliest, 8 * 60));
+  const sorted = [...schedule].sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+  for (const item of sorted) {
+    const start = timeToMinutes(item.startTime);
+    const pad = item.type === 'break' ? 0 : bufferMinutes;
+    if (cursor + duration + pad <= start) return cursor;
+    cursor = snapMinutes(Math.max(cursor, timeToMinutes(item.endTime) + pad));
+  }
+  return Math.min(cursor, Math.max(8 * 60, 23 * 60 + 30 - duration));
+}
+
+export function insertTask(
+  schedule: ScheduleItem[],
+  draft: { title: string; duration: number; type: TaskType },
+  earliest: number,
+  bufferMinutes: number,
+): ScheduleItem[] {
+  const duration = Math.max(15, snapMinutes(draft.duration));
+  const start = nextOpenStart(schedule, earliest, duration, bufferMinutes);
+  const item: ScheduleItem = {
+    id: nextId(schedule, draft.type === 'break' ? 'buffer' : 'task'),
+    title: draft.title,
+    startTime: minutesToTime(start),
+    endTime: minutesToTime(start + duration),
+    duration,
+    type: draft.type,
+    isFlexible: draft.type !== 'break',
+  };
+  return [...schedule, item].sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+}
+
+type WindowName = 'morning' | 'noon' | 'afternoon' | 'evening' | 'unspecified';
+
+interface DraftItem {
+  title: string;
+  duration: number;
+  type: TaskType;
+  prefer: number | null;
+  order: number;
+}
+
+function parseCnNumber(raw: string): number | null {
+  if (/^\d+(?:\.\d+)?$/.test(raw)) return Number(raw);
+  const digits: Record<string, number> = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (raw === '半') return 0.5;
+  if (raw === '十') return 10;
+  if (raw.length === 1) return digits[raw] ?? null;
+  if (raw.startsWith('十')) return 10 + (digits[raw[1]] ?? 0);
+  if (raw.endsWith('十')) return (digits[raw[0]] ?? 0) * 10;
+  if (raw.includes('十')) {
+    const [tens, ones] = raw.split('十');
+    return (digits[tens] ?? 1) * 10 + (digits[ones] ?? 0);
+  }
+  return null;
+}
+
+function parseDuration(text: string): number | null {
+  if (/一个半小时|一个半钟头|1\.5\s*小时/.test(text)) return 90;
+  if (/半小时|半个小时/.test(text)) return 30;
+  if (/\ban\s+hour\b|\bone\s+hour\b/i.test(text)) return 60;
+  const hours = text.match(/([一二两三四五六七八九十\d]+(?:\.\d+)?)\s*个?\s*小时/);
+  if (hours) {
+    const value = parseCnNumber(hours[1]);
+    if (value) return Math.round(value * 60);
+  }
+  const englishHours = text.match(/(\d+(?:\.\d+)?)\s*hours?/i);
+  if (englishHours) return Math.round(Number(englishHours[1]) * 60);
+  const minutes = text.match(/([一二两三四五六七八九十\d]+)\s*分钟|(\d+)\s*min/i);
+  if (minutes) return parseCnNumber(minutes[1] || minutes[2]) ?? null;
+  if (/一会儿|一会|会儿|一下下/.test(text)) return 20;
+  return null;
+}
+
+function detectWindow(text: string): WindowName {
+  if (/清晨|早上|上午|\bmorning\b/i.test(text)) return 'morning';
+  if (/中午|午饭|\bnoon\b/i.test(text)) return 'noon';
+  if (/下午|\bafternoon\b/i.test(text)) return 'afternoon';
+  if (/傍晚|晚上|夜里|夜晚|\bevening\b|\btonight\b/i.test(text)) return 'evening';
+  return 'unspecified';
+}
+
+function explicitMinutes(text: string): number | null {
+  const clock = text.match(/(\d{1,2})[:：](\d{2})/);
+  if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
+  const spoken = text.match(/(凌晨|早上|上午|中午|下午|晚上)?\s*([零一二两三四五六七八九十\d]{1,3})\s*点(半)?/);
+  if (!spoken) return null;
+  let hour = parseCnNumber(spoken[2]);
+  if (hour == null) return null;
+  const period = spoken[1];
+  if ((period === '下午' || period === '晚上' || period === '傍晚') && hour < 12) hour += 12;
+  if (period === '中午' && hour < 11) hour += 12;
+  return hour * 60 + (spoken[3] ? 30 : 0);
+}
+
+function inferType(text: string): TaskType {
+  const work = /bug|代码|编程|开发|调试|监控|工作|会议|报告|学习|复习|作业|项目|排错|debug|code/i.test(text);
+  const physical = /舞|跑|健身|瑜伽|游泳|运动|拉伸|散步|dance|jazz|yoga|gym|\brun\b/i.test(text);
+  const creative = /画|素描|线稿|设计|写作|作曲|创作|钢琴|draw|sketch|paint|design/i.test(text);
+  const social = /朋友|见面|聚餐|打电话|聊天|约会|friend|coffee chat/i.test(text);
+  const admin = /邮件|整理|账单|报销|预约|表格|email|inbox/i.test(text);
+  const reading = /书|阅读|播客|生词|摘抄|小说|\bread\b|vocab/i.test(text);
+  const rest = /咖啡|茶|休息|发呆|放空|午睡|吃饭|午饭|晚饭|早餐|喝杯|coffee|tea|lunch|dinner|snack/i.test(text);
+  if (work) return 'high_energy';
+  if (physical) return 'physical';
+  if (creative) return 'creative';
+  if (social) return 'social';
+  if (admin) return 'admin';
+  if (reading) return 'low_energy';
+  if (rest) return 'break';
+  return 'admin';
+}
+
+function specificTitle(text: string): string | null {
+  if (/vaas/i.test(text) || (/监控|大盘/.test(text) && /bug/i.test(text))) return '排查 VaaS 监控大盘 Bug';
+  if (/爵士/.test(text) || (/jazz/i.test(text) && /舞|dance/i.test(text))) {
+    return /地下室|basement/i.test(text) ? '地下室爵士舞练习' : '爵士舞练习';
+  }
+  if (/线稿/.test(text) || (/画画/.test(text) && /app/i.test(text))) return '画画 App 线稿覆盖逻辑';
+  if (/咖啡|coffee/i.test(text) && !/bug|代码|code|监控/i.test(text)) return '喝杯咖啡';
+  if (/伯爵茶/.test(text)) return '放空 / 喝杯伯爵茶';
+  if (/生词|摘抄|vocab/i.test(text)) return '看书提取生词';
+  return null;
+}
+
+export function tidyTitle(text: string): string {
+  const specific = specificTitle(text);
+  if (specific) return specific;
+  const cleaned = text
+    .replace(/[。！？!?]/g, '')
+    .replace(
+      /^(?:然后|接着|再|并且|而且|顺便|中间|如果有空就|如果有空|有空就|有空的话|我想|想要|想去|要去|得去|得|需要|去|把|将|帮我|请)\s*/g,
+      '',
+    )
+    .replace(/(?:一下|一会儿|一会)$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (cleaned || text.trim()).slice(0, 32);
+}
+
+function isBacklogClause(text: string): boolean {
+  return /如果有空|有空就|有空的话|有余力|精力不够|来不及就算|心情允许|天气允许|if i have (the )?time|if there's time|maybe later/i.test(
+    text,
+  );
+}
+
+/** Skip planner instructions, raw constraints, and therapist notes used as context only. */
+export function isMetaOrNoteClause(text: string): boolean {
+  const value = text.trim();
+  if (!value) return true;
+  if (/^[-*•]\s*$/.test(value)) return true;
+  if (
+    /帮我定计划|按照以上|我需要你|用户原话|来帮我规划|完成这些事情|以下list|以下 list|list和note|以及note/i.test(
+      value,
+    )
+  ) {
+    return true;
+  }
+  if (/^我现在$|^我现在需要|^我现在又没有|^实话实说/i.test(value)) return true;
+  if (/therapist|治疗师|情绪反刍|骂我前任/i.test(value)) return true;
+  if (/最晚\s*\d+\s*点|按时吃|三顿饭|没有孩子|没有overwhelming|不开心地浪费时间|都浪费了/i.test(value)) {
+    return true;
+  }
+  if (/从而达到|目的$|大多数时间都在|工作不需要我每天/i.test(value)) return true;
+  return false;
+}
+
+function preferredStart(text: string, type: TaskType): number | null {
+  const explicit = explicitMinutes(text);
+  if (explicit != null) return snapMinutes(explicit);
+  const window = detectWindow(text);
+  const anchors: Record<Exclude<WindowName, 'unspecified'>, number> = {
+    morning: 10 * 60,
+    noon: 12 * 60 + 30,
+    afternoon: 15 * 60,
+    evening: 19 * 60 + 30,
+  };
+  if (window !== 'unspecified') {
+    return type === 'break' ? anchors[window] - 30 : anchors[window];
+  }
+  if (type === 'physical') return 15 * 60;
+  if (type === 'creative') return 19 * 60 + 30;
+  if (type === 'high_energy') return 10 * 60;
+  if (type === 'low_energy') return 21 * 60;
+  if (type === 'social') return 18 * 60 + 30;
+  if (type === 'break') return null;
+  return 14 * 60;
+}
+
+function defaultDuration(text: string, type: TaskType): number {
+  const parsed = parseDuration(text);
+  if (parsed) return Math.max(15, Math.min(180, snapMinutes(parsed)));
+  if (type === 'break') return /饭|午餐|晚餐|早餐|lunch|dinner/i.test(text) ? 45 : 30;
+  if (type === 'high_energy') return 45;
+  if (type === 'creative' || type === 'physical') return 60;
+  if (type === 'low_energy') return 30;
+  return 45;
+}
+
+function splitClauses(text: string): string[] {
+  return text
+    .split(/[，。；！？\n]|[.!?;]\s+|\bthen\b|然后|接着|(?:^|\n)\s*[-*•]\s+/gi)
+    .map((clause) => clause.replace(/^[-*•]\s+/, '').trim())
+    .filter((clause) => clause.length > 1 && !isMetaOrNoteClause(clause));
+}
+
+function withWindow(parent: string, part: string): string {
+  if (detectWindow(part) !== 'unspecified' || explicitMinutes(part) != null) return part;
+  const window = detectWindow(parent);
+  if (window === 'unspecified') return part;
+  const label = { morning: '上午', noon: '中午', afternoon: '下午', evening: '晚上' }[window];
+  return `${label}${part}`;
+}
+
+function createBreak(start: number, duration: number, title: string, order: number): ScheduleItem {
+  const snapped = alignForward(start);
+  const length = Math.max(15, Math.ceil(duration / 15) * 15);
+  return {
+    id: `tmp_break_${order}`,
+    title,
+    startTime: minutesToTime(snapped),
+    endTime: minutesToTime(snapped + length),
+    duration: length,
+    type: 'break',
+    isFlexible: false,
+  };
+}
+
+function assignIds(items: ScheduleItem[]): ScheduleItem[] {
+  let tasks = 0;
+  let buffers = 0;
+  return items.map((item) => {
+    if (item.type === 'break') {
+      buffers += 1;
+      return { ...item, id: `buffer_${buffers}` };
+    }
+    tasks += 1;
+    return { ...item, id: `task_${tasks}` };
+  });
+}
+
+export function planFromText(
+  text: string,
+  options: { date: string; now?: Date; bufferMinutes?: number },
+): PlanDraft {
+  const bufferMinutes = Math.max(15, Math.min(30, options.bufferMinutes ?? 20));
+  const now = options.now ?? new Date();
+  const earliest = planningEarliest(options.date, now);
+  const backlog: string[] = [];
+  const drafts: DraftItem[] = [];
+  const mentionedCoffee = /咖啡|coffee/i.test(text);
+  let order = 0;
+
+  for (const clause of splitClauses(text)) {
+    if (isBacklogClause(clause)) {
+      backlog.push(tidyTitle(clause));
+      continue;
+    }
+    const parts = clause
+      .split(/顺便|同时|以及/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const pieces = parts.length > 0 ? parts : [clause];
+    for (const piece of pieces) {
+      const shaped = withWindow(clause, piece);
+      const type = inferType(shaped);
+      drafts.push({
+        title: tidyTitle(shaped),
+        duration: defaultDuration(shaped, type),
+        type,
+        prefer: preferredStart(shaped, type),
+        order,
+      });
+      order += 1;
+    }
+  }
+
+  const sorted = [...drafts].sort((a, b) => {
+    if (a.prefer == null && b.prefer == null) return a.order - b.order;
+    if (a.prefer == null) return 1;
+    if (b.prefer == null) return -1;
+    return a.prefer - b.prefer || a.order - b.order;
+  });
+
+  const placed: ScheduleItem[] = [];
+  let shifted = false;
+
+  const place = (draft: DraftItem, prefer: number | null) => {
+    const last = placed[placed.length - 1];
+    const lastEnd = last ? timeToMinutes(last.endTime) : earliest;
+    let desired = prefer == null ? lastEnd : Math.max(prefer, earliest);
+
+    if (last && draft.type !== 'break' && last.type !== 'break') {
+      const gap = desired - lastEnd;
+      if (gap >= 45 && last.type === 'high_energy' && lastEnd + 30 <= desired - 15) {
+        placed.push(
+          createBreak(lastEnd, Math.min(30, Math.max(bufferMinutes, 20)), mentionedCoffee ? '放空 / 喝杯伯爵茶' : '放空一会儿', placed.length),
+        );
+      } else if (gap < bufferMinutes) {
+        const rest = Math.max(15, bufferMinutes);
+        placed.push(createBreak(lastEnd, rest, '缓一缓', placed.length));
+        desired = lastEnd + rest;
+      }
+    }
+
+    const guard = placed[placed.length - 1];
+    if (guard && desired < timeToMinutes(guard.endTime)) desired = timeToMinutes(guard.endTime);
+    if (draft.type !== 'break' && desired >= 22 * 60 + 15) {
+      backlog.push(`${draft.title}（今天来不及，先放着）`);
+      return;
+    }
+
+    desired = alignForward(desired);
+    const guardEnd = placed.length ? timeToMinutes(placed[placed.length - 1].endTime) : desired;
+    if (desired < guardEnd) desired = alignForward(guardEnd);
+    if (prefer != null && desired > prefer + 10 && earliest > prefer) shifted = true;
+
+    const chunks: Array<{ title: string; duration: number }> = [];
+    if (draft.type === 'high_energy' && draft.duration >= 90) {
+      let remaining = draft.duration;
+      while (remaining > 0) {
+        const take = Math.min(45, remaining);
+        chunks.push({ title: chunks.length === 0 ? draft.title : `${draft.title}（续）`, duration: take });
+        remaining -= take;
+        if (chunks.length >= 6) break;
+      }
+    } else {
+      chunks.push({ title: draft.title, duration: draft.duration });
+    }
+
+    chunks.forEach((chunk, chunkIndex) => {
+      if (chunkIndex > 0) {
+        const end = timeToMinutes(placed[placed.length - 1].endTime);
+        placed.push(createBreak(end, 15, '缓一缓', placed.length));
+        desired = end + 15;
+      }
+      placed.push({
+        id: `tmp_${placed.length}`,
+        title: chunk.title,
+        startTime: minutesToTime(desired),
+        endTime: minutesToTime(desired + chunk.duration),
+        duration: chunk.duration,
+        type: draft.type,
+        isFlexible: draft.type !== 'break',
+      });
+    });
+  };
+
+  for (const draft of sorted) {
+    if (draft.type === 'high_energy' && draft.duration >= 90) {
+      let remaining = draft.duration;
+      let chunkIndex = 0;
+      while (remaining > 0 && chunkIndex < 6) {
+        const take = Math.min(45, remaining);
+        place(
+          { ...draft, title: chunkIndex === 0 ? draft.title : `${draft.title}（续）`, duration: take },
+          chunkIndex === 0 ? draft.prefer : null,
+        );
+        remaining -= take;
+        chunkIndex += 1;
+      }
+    } else {
+      place(draft, draft.prefer);
+    }
+  }
+
+  const schedule = assignIds(placed);
+  let greeting = '帮你把今天的节奏理出来了，留了充足的喝咖啡和休息时间，随时可以调整哦！';
+  if (shifted) greeting = '来不及的那一段，我挪到了接下来的空档，中间留了喘息。';
+  else if (schedule.length === 0 && backlog.length > 0) greeting = '这些先放进明日池，想做的时候再捞出来。';
+  else if (schedule.length === 0) greeting = '今天想做什么，都可以轻轻说给我听。';
+  else if (!schedule.some((item) => item.type === 'break')) greeting = '帮你把今天的节奏理出来了，任务之间留了缓冲，随时可以挪一挪。';
+
+  return { greeting, schedule, backlog };
+}
+
+export function normalizeAiPlan(raw: unknown, bufferMinutes: number): PlanDraft {
+  if (!raw || typeof raw !== 'object') throw new Error('这次没有把日程读清楚');
+  const record = raw as { greeting?: unknown; schedule?: unknown; backlog?: unknown };
+  const greeting = typeof record.greeting === 'string' && record.greeting.trim()
+    ? record.greeting.trim().slice(0, 80)
+    : '帮你把今天轻轻排好了。';
+  const backlog = Array.isArray(record.backlog)
+    ? record.backlog
+        .map((item) => String(item).trim())
+        .filter((item) => item && !isMetaOrNoteClause(item))
+        .map((item) => item.slice(0, 40))
+    : [];
+  if (!Array.isArray(record.schedule)) throw new Error('日程格式缺了一块，要不要再说一遍');
+
+  const draft: ScheduleItem[] = [];
+  for (const entry of record.schedule) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const title = String(item.title ?? '').trim();
+    if (!title || isMetaOrNoteClause(title)) continue;
+    const type = TASK_TYPES.includes(item.type as TaskType) ? (item.type as TaskType) : 'admin';
+    const startText = String(item.startTime ?? '09:00');
+    const start = snapMinutes(timeToMinutes(/^\d{1,2}:\d{2}$/.test(startText) ? startText : '09:00'));
+    let duration = Number(item.duration);
+    if (!Number.isFinite(duration) || duration <= 0) {
+      const endText = String(item.endTime ?? '');
+      duration = /^\d{1,2}:\d{2}$/.test(endText) ? timeToMinutes(endText) - start : 45;
+    }
+    duration = Math.max(15, Math.min(180, snapMinutes(duration)));
+    draft.push({
+      id: String(item.id ?? ''),
+      title: title.slice(0, 28),
+      startTime: minutesToTime(start),
+      endTime: minutesToTime(start + duration),
+      duration,
+      type,
+      isFlexible: type !== 'break' && item.isFlexible !== false,
+    });
+  }
+
+  draft.sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+  const spaced: ScheduleItem[] = [];
+  for (const item of draft) {
+    const last = spaced[spaced.length - 1];
+    let start = timeToMinutes(item.startTime);
+    if (last && last.type !== 'break' && item.type !== 'break') {
+      const lastEnd = timeToMinutes(last.endTime);
+      if (start - lastEnd < bufferMinutes) {
+        if (start - lastEnd <= 0) {
+          const rest = Math.max(15, bufferMinutes);
+          spaced.push(createBreak(lastEnd, rest, '缓一缓', spaced.length));
+          start = lastEnd + rest;
+        } else {
+          start = lastEnd + bufferMinutes;
+        }
+      }
+    } else if (last && start < timeToMinutes(last.endTime)) {
+      start = timeToMinutes(last.endTime);
+    }
+    spaced.push({
+      ...item,
+      startTime: minutesToTime(start),
+      endTime: minutesToTime(start + item.duration),
+    });
+  }
+
+  return { greeting, schedule: assignIds(spaced), backlog };
+}
+
+export function extractJson(text: string): unknown {
+  const trimmed = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const start = trimmed.indexOf('{');
+    const end = trimmed.lastIndexOf('}');
+    if (start >= 0 && end > start) return JSON.parse(trimmed.slice(start, end + 1));
+    throw new Error('模型没有返回可读取的日程');
+  }
+}
+
+export const SYSTEM_PROMPT = `你是一个带有同理心的 ADHD 日程规划助手。用户会丢来目标、约束、抱怨和治疗师备注的混合文本。你的工作是提炼成「今天真正可执行」的时间轴，不是把每一行原样贴进日程。
+
+语气柔软，不说教，不出现“失败”“未完成”“你应该”。
+
+先在心里给每句话分类，再排程：
+A. 指令/元话语：例如“帮我定计划”“按照以上 list”“我需要你”“我现在”。绝不进入 schedule 或 backlog。
+B. 约束/边界：例如最晚 12 点睡、最晚 8 点起、按时三餐、天气允许才出门。用来塑造作息与锚点，不要把约束原文当成任务标题。
+C. 目标/愿望：学 AI、dating app、跳舞录像、看书/YouTube 英语、高效工作等。提炼成短的可执行标题。
+D. 情境说明：工作其实不满 7.5 小时、容易什么都不做。用来控制工作块数量，不要变成任务。
+E. 治疗师例外/情绪备注：最多一个可选短块，或放 backlog；绝不要把 therapist 原话当任务标题。
+
+排程规则：
+1. 先排生活锚点：起床、三餐、睡眠边界。
+2. 工作日默认 2–4 个高专注工作块（每块 ≤45 分钟），不要用抱怨原文当标题。
+3. 每天从目标里挑几件真正推进的事（通常 4–7 个行动块），其余放 backlog。
+4. 任务之间必须有 15–30 分钟缓冲（type=break）。
+5. “如果有空”“心情允许”“天气允许”这类弹性事项：可排一个短块，否则放 backlog。
+6. 不要把开始时间排到“现在”之前。
+7. 标题要短、可执行，尽量 ≤18 字。禁止粘贴整句 note / bullet 原文。
+8. greeting 只用一句中文，不超过 42 个字。
+9. 只输出一个合法 JSON 对象，不要 Markdown，不要解释。
+
+JSON 结构：
+{
+  "greeting": "今天先保住吃饭睡觉，再轻轻推进几件你在意的事。",
+  "schedule": [
+    {
+      "id": "task_1",
+      "title": "起床开窗",
+      "startTime": "08:00",
+      "endTime": "08:20",
+      "duration": 20,
+      "type": "admin",
+      "isFlexible": true
+    },
+    {
+      "id": "buffer_1",
+      "title": "缓一缓",
+      "startTime": "08:20",
+      "endTime": "08:35",
+      "duration": 15,
+      "type": "break",
+      "isFlexible": false
+    }
+  ],
+  "backlog": ["刷 dating app（心情允许时）"]
+}
+
+type 只能是 high_energy、break、physical、creative、low_energy、admin、social。
+时间用 24 小时制 HH:mm。duration 单位是分钟，并且等于 endTime 减 startTime。
+break 的 isFlexible 必须是 false，其他任务为 true。`;
+
+export function buildUserPrompt(input: string, date: string, now: Date, bufferMinutes: number): string {
+  const clock = minutesToTime(now.getHours() * 60 + now.getMinutes());
+  return `今天的日期是 ${formatDayLabel(date, formatDate(now))}（${date}）。现在当地时间 ${clock}。
+请把下面这段话排进 ${date} 这一天。任务之间的缓冲大约 ${bufferMinutes} 分钟。
+如果某个时段已经过去，不要把它排在现在之前。
+
+重要：这是目标/约束/备注的混合文本。请先分类再排程；不要把指令、抱怨或治疗师原话直接写成任务标题。
+
+用户原话：
+${input}`;
+}

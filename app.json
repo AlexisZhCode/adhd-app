@@ -1,17 +1,29 @@
 {
   "expo": {
-    "name": "adhd-app",
+    "name": "缓缓",
     "slug": "adhd-app",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "scheme": "huanhuan",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#F4EFE6",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F4EFE6"
+    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.huanhuan.adhd",
+      "infoPlist": {
+        "CFBundleDisplayName": "缓缓"
+      }
     },
     "android": {
+      "package": "com.huanhuan.adhd",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#F4EFE6",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -20,6 +32,19 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "缓缓用锁屏保护你的 Gemini 钥匙。"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
     }
   }
 }

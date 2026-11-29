@@ -35,6 +35,7 @@
     "android": "expo start --android",
     "ios": "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer expo start --ios",
     "web": "expo start --web",
+    "export:web": "expo export --platform web && cp dist/index.html dist/404.html && touch dist/.nojekyll",
     "api": "npm --prefix services/api run dev",
     "api:start": "npm --prefix services/api start",
     "run:android": "expo run:android",

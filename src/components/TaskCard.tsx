@@ -60,7 +60,8 @@ export function TaskCard({
   const swipeArmed = useRef(false);
 
   const targetTop = (timeToMinutes(item.startTime) - origin) * PX_PER_MIN;
-  const targetHeight = Math.max(item.type === 'break' ? 56 : 76, item.duration * PX_PER_MIN - 8);
+  const targetHeight = Math.max(36, item.duration * PX_PER_MIN - 4);
+  const compact = item.duration <= 20;
   const top = useSharedValue(targetTop);
   const height = useSharedValue(targetHeight);
   const translateY = useSharedValue(0);
@@ -210,13 +211,15 @@ export function TaskCard({
               </Pressable>
             )}
             <View style={styles.copy}>
-              <Text style={[styles.title, { color: colors.ink }]} numberOfLines={2}>
-                {item.title}
+              <Text style={[styles.title, { color: colors.ink }]} numberOfLines={compact ? 1 : 2}>
+                {compact ? `${item.startTime}  ${item.title}` : item.title}
               </Text>
-              <Text style={[styles.meta, { color: meta.ink }]}>
-                {item.startTime}–{item.endTime} · {item.duration} 分钟 · {meta.label}
-                {item.done ? ' · 做到了' : ''}
-              </Text>
+              {compact ? null : (
+                <Text style={[styles.meta, { color: meta.ink }]}>
+                  {item.startTime}–{item.endTime} · {item.duration} 分钟 · {meta.label}
+                  {item.done ? ' · 做到了' : ''}
+                </Text>
+              )}
             </View>
           </View>
         </View>
@@ -235,6 +238,7 @@ export function TaskCard({
 const styles = StyleSheet.create({
   card: {
     position: 'absolute',
+    zIndex: 3,
     borderRadius: 22,
     overflow: 'hidden',
   },

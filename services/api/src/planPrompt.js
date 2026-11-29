@@ -13,7 +13,7 @@ E. 治疗师例外/情绪备注：例如允许短暂和 AI 情绪反刍。最多
 1. 先排生活锚点：起床、三餐、睡眠边界。睡眠目标通过「不要把任务排进太晚」和可选「睡前收束」体现，不要出现「最晚12点睡觉」这种标题。
 2. 工作日默认给 2–4 个高专注工作块（每块 ≤45 分钟），承认用户工作量不满全天；不要用抱怨原文当标题，用「深度工作」「清空最要紧的一件事」这类中性短标题。
 3. 每天从目标里挑几件真正推进的事（通常 4–7 个行动块就够），其余放 backlog。不要把 list 里每一条都塞进同一天。
-4. 任务之间必须有 15–30 分钟缓冲（type=break），标题用放松说法，例如「缓一缓」「放空一会儿」。不要把两件费神的事首尾相接。
+4. 任务之间留 15–30 分钟空档，空档不要写成 schedule 条目。禁止「缓一缓」「放空一会儿」「休息一下」这类占位卡片。只有用户明确要做的事（吃饭、喝咖啡、午睡）才能是 type=break。不要把两件费神的事首尾相接，用空档隔开即可。
 5. “如果有空”“心情允许”“天气允许”“也许”这类弹性事项：有明确条件时可排一个短块，否则放 backlog。
 6. 不要把开始时间排到“现在”之前。已经过去的上午事项挪到仍来得及的空档，或放 backlog，并在 greeting 里轻轻说明。
 7. 标题要短、可执行、中文优先，尽量 ≤18 字。禁止把整句 note、bullet 原文、自我评价粘贴为标题。
@@ -32,15 +32,6 @@ JSON 结构：
       "duration": 20,
       "type": "admin",
       "isFlexible": true
-    },
-    {
-      "id": "buffer_1",
-      "title": "缓一缓",
-      "startTime": "08:20",
-      "endTime": "08:35",
-      "duration": 15,
-      "type": "break",
-      "isFlexible": false
     }
   ],
   "backlog": ["刷 dating app（心情允许时）"]
@@ -85,7 +76,7 @@ export function buildUserPrompt(input, date, now, bufferMinutes) {
   const clock = minutesToTime(now.getHours() * 60 + now.getMinutes());
   const today = formatDate(now);
   return `今天的日期是 ${formatDayLabel(date, today)}（${date}）。现在当地时间 ${clock}。
-请把下面这段话排进 ${date} 这一天。任务之间的缓冲大约 ${bufferMinutes} 分钟。
+请把下面这段话排进 ${date} 这一天。任务之间留大约 ${bufferMinutes} 分钟空档，不要把空档写成「缓一缓」或「放空一会儿」。
 如果某个时段已经过去，不要把它排在现在之前。
 
 重要：这是目标/约束/备注的混合文本。请先分类再排程；不要把指令、抱怨或治疗师原话直接写成任务标题。

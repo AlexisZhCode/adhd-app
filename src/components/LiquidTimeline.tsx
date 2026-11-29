@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import {
   PX_PER_MIN,
+  dailyWindow,
   dragLimits,
+  minutesToTime,
   moveItemBy,
   resizeItem,
   resizeLimits,
-  timelineBounds,
   type ScheduleItem,
 } from '../engine/scheduleEngine';
 import { colors, fonts } from '../theme';
@@ -33,8 +34,8 @@ export function LiquidTimeline({
 }) {
   const [preview, setPreview] = useState<{ id: string; mode: 'move' | 'resize'; delta?: number; duration?: number } | null>(null);
   const shown = shownSchedule(schedule, preview, bufferMinutes);
-  const committedBounds = timelineBounds(schedule);
-  const liveBounds = timelineBounds(shown);
+  const committedBounds = dailyWindow(schedule);
+  const liveBounds = dailyWindow(shown);
   const origin = Math.min(committedBounds.origin, liveBounds.origin);
   const end = Math.max(committedBounds.end, liveBounds.end);
   const now = new Date();
@@ -45,14 +46,23 @@ export function LiquidTimeline({
 
   return (
     <View style={[styles.track, { height }]}>
-      {hours.map((minute) => (
-        <View key={minute} pointerEvents="none" style={[styles.hour, { top: (minute - origin) * PX_PER_MIN }]}>
-          <Text style={styles.hourText}>{formatHour(minute)}</Text>
-          <View style={styles.hourLine} />
-        </View>
-      ))}
+      {hours.map((minute) => {
+        const rowHeight = Math.max(0, Math.min(60, end - minute)) * PX_PER_MIN;
+        return (
+          <View
+            key={minute}
+            pointerEvents="none"
+            accessibilityLabel={minutesToTime(minute)}
+            style={[styles.hour, { top: (minute - origin) * PX_PER_MIN, height: rowHeight || undefined }]}
+          >
+            <Text style={styles.hourText}>{minutesToTime(minute)}</Text>
+            <View style={styles.hourLine} />
+          </View>
+        );
+      })}
       {showNow && nowMinutes >= origin && nowMinutes <= end ? (
         <View pointerEvents="none" style={[styles.now, { top: (nowMinutes - origin) * PX_PER_MIN }]}>
+          <Text style={styles.nowText}>{minutesToTime(nowMinutes)}</Text>
           <View style={styles.nowDot} />
           <View style={styles.nowLine} />
         </View>
@@ -107,17 +117,13 @@ function shownSchedule(
   return resizeItem(schedule, index, preview.duration ?? schedule[index].duration);
 }
 
-function formatHour(minutes: number) {
-  const hour = Math.floor(minutes / 60);
-  return `${String(hour).padStart(2, '0')}:00`;
-}
-
 const styles = StyleSheet.create({
   track: { marginTop: 8, position: 'relative' },
-  hour: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center' },
-  hourText: { width: 52, textAlign: 'right', paddingRight: 8, color: colors.inkSoft, fontFamily: fonts.semibold, fontSize: 11 },
-  hourLine: { flex: 1, height: 1, backgroundColor: colors.line },
-  now: { position: 'absolute', left: 48, right: 8, flexDirection: 'row', alignItems: 'center' },
+  hour: { position: 'absolute', left: 0, right: 14, flexDirection: 'row', alignItems: 'flex-start' },
+  hourText: { width: 52, textAlign: 'right', paddingRight: 8, color: colors.ink, fontFamily: fonts.bold, fontSize: 13, lineHeight: 16 },
+  hourLine: { flex: 1, height: 1, marginTop: 8, backgroundColor: '#D3C6B6' },
+  now: { position: 'absolute', left: 4, right: 8, flexDirection: 'row', alignItems: 'center', zIndex: 2 },
+  nowText: { width: 44, textAlign: 'right', marginRight: 4, color: colors.coral, fontFamily: fonts.bold, fontSize: 11 },
   nowDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.coral },
   nowLine: { flex: 1, height: 1.5, backgroundColor: colors.coral, opacity: 0.7 },
 });

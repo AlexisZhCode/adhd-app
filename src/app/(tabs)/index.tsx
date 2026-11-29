@@ -7,7 +7,7 @@ import { FlightDot } from '../../components/FlightDot';
 import { LiquidTimeline } from '../../components/LiquidTimeline';
 import { PillButton } from '../../components/PillButton';
 import { asHostRef, SoftFrame, type Measurable } from '../../components/SoftFrame';
-import { formatDate, formatDayLabel, type TaskType } from '../../engine/scheduleEngine';
+import { formatDate, formatDayLabel, isFillerBreak, type TaskType } from '../../engine/scheduleEngine';
 import { useScheduleStore } from '../../store/useScheduleStore';
 import { colors, fonts, typeMeta } from '../../theme';
 
@@ -36,7 +36,7 @@ export default function TodayScreen() {
   const toggleDone = useScheduleStore((state) => state.toggleDone);
   const quickAdd = useScheduleStore((state) => state.quickAdd);
 
-  const schedule = plan?.schedule ?? [];
+  const schedule = (plan?.schedule ?? []).filter((item) => !isFillerBreak(item));
   const today = formatDate(new Date());
 
   function handleSwipe(id: string, from: { x: number; y: number }) {

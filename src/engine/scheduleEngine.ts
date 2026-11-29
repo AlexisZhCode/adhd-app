@@ -34,7 +34,7 @@ export const TASK_TYPES: TaskType[] = [
   'social',
 ];
 
-export const PX_PER_MIN = 2.15;
+export const PX_PER_MIN = 3;
 export const SAMPLE_PROMPT =
   '上午喝杯咖啡顺便把 VaaS 监控大盘的那个 Bug 查一下，下午想去地下室练一小时爵士舞，晚上得搭一下画画 App 的线稿覆盖逻辑，中间如果有空就看会儿书摘抄点生词。';
 
@@ -169,6 +169,40 @@ export function findOverlap(schedule: ScheduleItem[]): string | null {
     }
   }
   return null;
+}
+
+export const DAY_START = 8 * 60;
+export const DAY_END = 23 * 60;
+
+/** Full day column so free hours stay visible, widened if a task falls outside 8:00–23:00. */
+export function dailyWindow(schedule: ScheduleItem[]): { origin: number; end: number } {
+  let origin = DAY_START;
+  let end = DAY_END;
+  for (const item of schedule) {
+    origin = Math.min(origin, Math.floor(timeToMinutes(item.startTime) / 60) * 60);
+    end = Math.max(end, Math.ceil(timeToMinutes(item.endTime) / 60) * 60);
+  }
+  return { origin: Math.max(0, origin), end: Math.min(24 * 60, Math.max(end, origin + 60)) };
+}
+
+/** Gaps that are not covered by a task. */
+export function freeSlots(
+  schedule: ScheduleItem[],
+  origin: number,
+  end: number,
+): Array<{ start: number; end: number }> {
+  const sorted = [...schedule].sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+  const slots: Array<{ start: number; end: number }> = [];
+  let cursor = origin;
+  for (const item of sorted) {
+    const start = Math.max(origin, timeToMinutes(item.startTime));
+    const itemEnd = Math.min(end, timeToMinutes(item.endTime));
+    if (start - cursor >= 10) slots.push({ start: cursor, end: start });
+    cursor = Math.max(cursor, itemEnd);
+    if (cursor >= end) break;
+  }
+  if (end - cursor >= 10) slots.push({ start: cursor, end });
+  return slots;
 }
 
 export function timelineBounds(schedule: ScheduleItem[]): { origin: number; end: number } {
@@ -323,7 +357,7 @@ function specificTitle(text: string): string | null {
   }
   if (/线稿/.test(text) || (/画画/.test(text) && /app/i.test(text))) return '画画 App 线稿覆盖逻辑';
   if (/咖啡|coffee/i.test(text) && !/bug|代码|code|监控/i.test(text)) return '喝杯咖啡';
-  if (/伯爵茶/.test(text)) return '放空 / 喝杯伯爵茶';
+  if (/伯爵茶/.test(text)) return '喝杯伯爵茶';
   if (/生词|摘抄|vocab/i.test(text)) return '看书提取生词';
   return null;
 }
@@ -417,18 +451,13 @@ function withWindow(parent: string, part: string): string {
   return `${label}${part}`;
 }
 
-function createBreak(start: number, duration: number, title: string, order: number): ScheduleItem {
-  const snapped = alignForward(start);
-  const length = Math.max(15, Math.ceil(duration / 15) * 15);
-  return {
-    id: `tmp_break_${order}`,
-    title,
-    startTime: minutesToTime(snapped),
-    endTime: minutesToTime(snapped + length),
-    duration: length,
-    type: 'break',
-    isFlexible: false,
-  };
+const FILLER_BREAK =
+  /^(?:缓一缓|放空(?:一会儿|一会|一下)?(?:[/／].*)?|休息(?:一下|一会儿|一会)?|喘口气|喘一喘|发呆(?:一会儿|一会)?|缓冲|歇(?:一会儿|一会)|空白)$/;
+
+/** Auto-inserted rest cards. Real tasks the user named (meals, coffee) stay. */
+export function isFillerBreak(item: { type: string; title: string }): boolean {
+  if (item.type !== 'break') return false;
+  return FILLER_BREAK.test(item.title.replace(/\s+/g, ''));
 }
 
 function assignIds(items: ScheduleItem[]): ScheduleItem[] {
@@ -453,7 +482,6 @@ export function planFromText(
   const earliest = planningEarliest(options.date, now);
   const backlog: string[] = [];
   const drafts: DraftItem[] = [];
-  const mentionedCoffee = /咖啡|coffee/i.test(text);
   let order = 0;
 
   for (const clause of splitClauses(text)) {
@@ -495,17 +523,8 @@ export function planFromText(
     const lastEnd = last ? timeToMinutes(last.endTime) : earliest;
     let desired = prefer == null ? lastEnd : Math.max(prefer, earliest);
 
-    if (last && draft.type !== 'break' && last.type !== 'break') {
-      const gap = desired - lastEnd;
-      if (gap >= 45 && last.type === 'high_energy' && lastEnd + 30 <= desired - 15) {
-        placed.push(
-          createBreak(lastEnd, Math.min(30, Math.max(bufferMinutes, 20)), mentionedCoffee ? '放空 / 喝杯伯爵茶' : '放空一会儿', placed.length),
-        );
-      } else if (gap < bufferMinutes) {
-        const rest = Math.max(15, bufferMinutes);
-        placed.push(createBreak(lastEnd, rest, '缓一缓', placed.length));
-        desired = lastEnd + rest;
-      }
+    if (last && draft.type !== 'break' && last.type !== 'break' && desired - lastEnd < bufferMinutes) {
+      desired = lastEnd + bufferMinutes;
     }
 
     const guard = placed[placed.length - 1];
@@ -536,8 +555,7 @@ export function planFromText(
     chunks.forEach((chunk, chunkIndex) => {
       if (chunkIndex > 0) {
         const end = timeToMinutes(placed[placed.length - 1].endTime);
-        placed.push(createBreak(end, 15, '缓一缓', placed.length));
-        desired = end + 15;
+        desired = end + bufferMinutes;
       }
       placed.push({
         id: `tmp_${placed.length}`,
@@ -569,12 +587,11 @@ export function planFromText(
     }
   }
 
-  const schedule = assignIds(placed);
-  let greeting = '帮你把今天的节奏理出来了，留了充足的喝咖啡和休息时间，随时可以调整哦！';
-  if (shifted) greeting = '来不及的那一段，我挪到了接下来的空档，中间留了喘息。';
-  else if (schedule.length === 0 && backlog.length > 0) greeting = '这些先放进明日池，想做的时候再捞出来。';
-  else if (schedule.length === 0) greeting = '今天想做什么，都可以轻轻说给我听。';
-  else if (!schedule.some((item) => item.type === 'break')) greeting = '帮你把今天的节奏理出来了，任务之间留了缓冲，随时可以挪一挪。';
+  const schedule = assignIds(placed.filter((item) => !isFillerBreak(item)));
+  let greeting = '排好了。';
+  if (shifted) greeting = '来不及的挪到后面了。';
+  else if (schedule.length === 0 && backlog.length > 0) greeting = '这些先放进明日池。';
+  else if (schedule.length === 0) greeting = '说一下今天要做的事。';
 
   return { greeting, schedule, backlog };
 }
@@ -619,22 +636,15 @@ export function normalizeAiPlan(raw: unknown, bufferMinutes: number): PlanDraft 
     });
   }
 
-  draft.sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+  const tasks = draft.filter((item) => !isFillerBreak(item));
+  tasks.sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
   const spaced: ScheduleItem[] = [];
-  for (const item of draft) {
+  for (const item of tasks) {
     const last = spaced[spaced.length - 1];
     let start = timeToMinutes(item.startTime);
     if (last && last.type !== 'break' && item.type !== 'break') {
       const lastEnd = timeToMinutes(last.endTime);
-      if (start - lastEnd < bufferMinutes) {
-        if (start - lastEnd <= 0) {
-          const rest = Math.max(15, bufferMinutes);
-          spaced.push(createBreak(lastEnd, rest, '缓一缓', spaced.length));
-          start = lastEnd + rest;
-        } else {
-          start = lastEnd + bufferMinutes;
-        }
-      }
+      if (start - lastEnd < bufferMinutes) start = lastEnd + bufferMinutes;
     } else if (last && start < timeToMinutes(last.endTime)) {
       start = timeToMinutes(last.endTime);
     }
@@ -675,7 +685,7 @@ E. 治疗师例外/情绪备注：最多一个可选短块，或放 backlog；�
 1. 先排生活锚点：起床、三餐、睡眠边界。
 2. 工作日默认 2–4 个高专注工作块（每块 ≤45 分钟），不要用抱怨原文当标题。
 3. 每天从目标里挑几件真正推进的事（通常 4–7 个行动块），其余放 backlog。
-4. 任务之间必须有 15–30 分钟缓冲（type=break）。
+4. 任务之间留 15–30 分钟空档，空档不要写成 schedule 条目。禁止「缓一缓」「放空一会儿」这类占位卡片。只有用户明确要做的事（吃饭、喝咖啡、午睡）才能是 type=break。
 5. “如果有空”“心情允许”“天气允许”这类弹性事项：可排一个短块，否则放 backlog。
 6. 不要把开始时间排到“现在”之前。
 7. 标题要短、可执行，尽量 ≤18 字。禁止粘贴整句 note / bullet 原文。
@@ -694,15 +704,6 @@ JSON 结构：
       "duration": 20,
       "type": "admin",
       "isFlexible": true
-    },
-    {
-      "id": "buffer_1",
-      "title": "缓一缓",
-      "startTime": "08:20",
-      "endTime": "08:35",
-      "duration": 15,
-      "type": "break",
-      "isFlexible": false
     }
   ],
   "backlog": ["刷 dating app（心情允许时）"]
@@ -715,7 +716,7 @@ break 的 isFlexible 必须是 false，其他任务为 true。`;
 export function buildUserPrompt(input: string, date: string, now: Date, bufferMinutes: number): string {
   const clock = minutesToTime(now.getHours() * 60 + now.getMinutes());
   return `今天的日期是 ${formatDayLabel(date, formatDate(now))}（${date}）。现在当地时间 ${clock}。
-请把下面这段话排进 ${date} 这一天。任务之间的缓冲大约 ${bufferMinutes} 分钟。
+请把下面这段话排进 ${date} 这一天。任务之间留大约 ${bufferMinutes} 分钟空档，不要把空档写成「缓一缓」或「放空一会儿」。
 如果某个时段已经过去，不要把它排在现在之前。
 
 重要：这是目标/约束/备注的混合文本。请先分类再排程；不要把指令、抱怨或治疗师原话直接写成任务标题。

@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SoftFrame } from '../../components/SoftFrame';
-import { formatDate, formatDayLabel, monthGrid } from '../../engine/scheduleEngine';
+import { formatDate, formatDayLabel, isFillerBreak, monthGrid } from '../../engine/scheduleEngine';
 import { nudge } from '../../haptics';
 import { useScheduleStore } from '../../store/useScheduleStore';
 import { colors, fonts, typeMeta } from '../../theme';
@@ -23,7 +23,7 @@ export default function CalendarScreen() {
   }, [selectedDate]);
 
   const cells = monthGrid(cursor.year, cursor.month);
-  const schedule = plans[selectedDate]?.schedule ?? [];
+  const schedule = (plans[selectedDate]?.schedule ?? []).filter((item) => !isFillerBreak(item));
   const today = formatDate(new Date());
 
   return (

@@ -5,6 +5,7 @@ import {
   addDays,
   formatDate,
   insertTask,
+  isFillerBreak,
   moveItemBy,
   planningEarliest,
   removeItem,
@@ -89,7 +90,11 @@ export const useScheduleStore = create<ScheduleState>()(
         set({
           plans: {
             ...get().plans,
-            [date]: { date, greeting: draft.greeting, schedule: draft.schedule.map((item) => ({ ...item, done: false })) },
+            [date]: {
+              date,
+              greeting: draft.greeting,
+              schedule: draft.schedule.filter((item) => !isFillerBreak(item)).map((item) => ({ ...item, done: false })),
+            },
           },
           backlog: [...incoming, ...get().backlog],
         });
@@ -190,8 +195,20 @@ export const useScheduleStore = create<ScheduleState>()(
   ),
 );
 
-useScheduleStore.persist.onFinishHydration(() => {
-  useScheduleStore.setState({ hydrated: true });
+useScheduleStore.persist.onFinishHydration((state) => {
+  const plans = state?.plans ?? {};
+  const next: typeof plans = {};
+  let changed = false;
+  for (const [date, plan] of Object.entries(plans)) {
+    const schedule = plan.schedule.filter((item) => !isFillerBreak(item));
+    if (schedule.length !== plan.schedule.length) {
+      changed = true;
+      next[date] = { ...plan, schedule };
+    } else {
+      next[date] = plan;
+    }
+  }
+  useScheduleStore.setState(changed ? { hydrated: true, plans: next } : { hydrated: true });
 });
 
 if (useScheduleStore.persist.hasHydrated()) {

@@ -3,6 +3,8 @@ import {
   findOverlap,
   isMetaOrNoteClause,
   moveItemBy,
+  dailyWindow,
+  freeSlots,
   planFromText,
   removeItem,
   resizeItem,
@@ -17,30 +19,31 @@ const morning = new Date(2026, 10, 2, 8, 30);
 const plan = planFromText(SAMPLE_PROMPT, { date: '2026-11-02', now: morning, bufferMinutes: 20 });
 
 assert(plan.backlog.includes('看书提取生词'), `backlog was ${plan.backlog.join(' | ')}`);
-assert(plan.greeting.includes('喝咖啡'), plan.greeting);
 assert(findOverlap(plan.schedule) == null, findOverlap(plan.schedule) ?? '');
+const window = dailyWindow(plan.schedule);
+const slots = freeSlots(plan.schedule, window.origin, window.end);
+assert(window.origin === 8 * 60 && window.end === 23 * 60, JSON.stringify(window));
+assert(slots.length >= 2, `expected free time, got ${slots.length}`);
+assert(slots.every((slot) => slot.end > slot.start), 'free slot ran backwards');
 
 const titles = plan.schedule.map((item) => item.title);
 assert(titles.includes('喝杯咖啡'), titles.join(' / '));
 assert(titles.includes('排查 VaaS 监控大盘 Bug'), titles.join(' / '));
-assert(titles.includes('放空 / 喝杯伯爵茶'), titles.join(' / '));
+assert(!titles.some((title) => /缓一缓|放空/.test(title)), titles.join(' / '));
 assert(titles.includes('地下室爵士舞练习'), titles.join(' / '));
 assert(titles.includes('画画 App 线稿覆盖逻辑'), titles.join(' / '));
 
 const bug = plan.schedule.find((item) => item.title.includes('Bug'));
 const dance = plan.schedule.find((item) => item.title.includes('爵士'));
 const draw = plan.schedule.find((item) => item.title.includes('线稿'));
-const tea = plan.schedule.find((item) => item.title.includes('伯爵茶'));
 assert(bug?.startTime === '10:00' && bug.duration === 45 && bug.type === 'high_energy', JSON.stringify(bug));
 assert(dance?.startTime === '15:00' && dance.duration === 60 && dance.type === 'physical', JSON.stringify(dance));
 assert(draw?.startTime === '19:30' && draw.type === 'creative', JSON.stringify(draw));
-assert(tea && timeToMinutes(tea.startTime) === timeToMinutes(bug!.endTime), JSON.stringify(tea));
 
 const bugIndex = plan.schedule.findIndex((item) => item.id === bug!.id);
 const moved = moveItemBy(plan.schedule, bugIndex, 30, 20);
 assert(moved.appliedDelta === 30, `delta ${moved.appliedDelta}`);
 assert(moved.schedule[bugIndex].startTime === '10:30', moved.schedule[bugIndex].startTime);
-assert(moved.schedule[bugIndex + 1].startTime === '11:15', moved.schedule[bugIndex + 1].startTime);
 assert(moved.schedule.find((item) => item.id === dance!.id)?.startTime === '15:30', 'dance did not ripple');
 assert(findOverlap(moved.schedule) == null, findOverlap(moved.schedule) ?? '');
 

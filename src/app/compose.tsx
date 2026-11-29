@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { router } from 'expo-router';
+import { closeOverlay } from '../closeOverlay';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PillButton } from '../components/PillButton';
 import { SoftFrame } from '../components/SoftFrame';
@@ -57,7 +57,7 @@ export default function ComposeScreen() {
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: 40, paddingHorizontal: 22 }} keyboardShouldPersistTaps="handled">
         <View style={styles.top}>
           <Text style={styles.brand}>说一句</Text>
-          <Pressable accessibilityLabel="关闭" onPress={() => router.back()}>
+          <Pressable accessibilityLabel="关闭" onPress={closeOverlay}>
             <Text style={styles.close}>关闭</Text>
           </Pressable>
         </View>
@@ -104,7 +104,7 @@ export default function ComposeScreen() {
               label="放到这一天"
               onPress={() => {
                 applyPlan(draft);
-                router.back();
+                closeOverlay();
               }}
             />
           </View>

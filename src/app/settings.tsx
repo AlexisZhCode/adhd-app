@@ -1,5 +1,5 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { closeOverlay } from '../closeOverlay';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SoftFrame } from '../components/SoftFrame';
 import { useScheduleStore } from '../store/useScheduleStore';
@@ -17,7 +17,7 @@ export default function SettingsScreen() {
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: 40, paddingHorizontal: 22 }}>
         <View style={styles.top}>
           <Text style={styles.brand}>设置</Text>
-          <Pressable accessibilityLabel="关闭" onPress={() => router.back()}>
+          <Pressable accessibilityLabel="关闭" onPress={closeOverlay}>
             <Text style={styles.close}>关闭</Text>
           </Pressable>
         </View>

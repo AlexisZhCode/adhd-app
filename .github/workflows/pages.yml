@@ -34,6 +34,8 @@ jobs:
         run: npm ci
 
       - name: Export web
+        env:
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
         run: npm run export:web
 
       - name: Upload artifact

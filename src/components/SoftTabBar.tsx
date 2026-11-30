@@ -7,6 +7,7 @@ const ICONS: Record<string, { label: string; icon: string }> = {
   index: { label: '今天', icon: '🌷' },
   calendar: { label: '月历', icon: '🌙' },
   backlog: { label: '明日池', icon: '🫧' },
+  longterm: { label: '长期', icon: '🌱' },
 };
 
 export function SoftTabBar({ state, navigateToTab }: BottomTabBarProps) {

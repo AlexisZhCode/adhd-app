@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 
 import { geminiJson, loadLocalEnv } from './gemini.js';
+import { LONG_PLAN_SYSTEM, buildLongPlanPrompt, formatToday } from './longPlanPrompt.js';
 import { SYSTEM_PROMPT, buildUserPrompt } from './planPrompt.js';
 
 loadLocalEnv();
@@ -47,6 +48,37 @@ app.post('/v1/plan', async (req, res) => {
     const message = error instanceof Error ? error.message : 'Gemini 这次没有接上';
     const status = /missing/i.test(message) ? 503 : 502;
     res.status(status).json({ error: 'plan_failed', message });
+  }
+});
+
+app.post('/v1/long-plan', async (req, res) => {
+  try {
+    const messages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+    const cleaned = messages
+      .map((message) => ({
+        role: message?.role === 'assistant' ? 'assistant' : 'user',
+        content: String(message?.content || '').trim().slice(0, 6000),
+      }))
+      .filter((message) => message.content)
+      .slice(-8);
+    if (!cleaned.some((message) => message.role === 'user')) {
+      res.status(400).json({ error: 'missing_input', message: '先说说这段时间想做成什么。' });
+      return;
+    }
+    const now = req.body?.nowIso ? new Date(String(req.body.nowIso)) : new Date();
+    const safeNow = Number.isNaN(now.getTime()) ? new Date() : now;
+    const calendar = String(req.body?.calendar || '').slice(0, 8000);
+    const plan = await geminiJson(LONG_PLAN_SYSTEM, buildLongPlanPrompt(cleaned, formatToday(safeNow), safeNow, calendar), {
+      timeoutMs: 55000,
+      perAttemptMs: 28000,
+      preferFlash: true,
+      maxOutputTokens: 8192,
+    });
+    res.json(plan);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '长期计划这次没有接上';
+    const status = /missing/i.test(message) ? 503 : 502;
+    res.status(status).json({ error: 'long_plan_failed', message });
   }
 });
 

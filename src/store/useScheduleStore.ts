@@ -15,6 +15,7 @@ import {
   type ScheduleItem,
   type TaskType,
 } from '../engine/scheduleEngine';
+import { mergeDaySchedule, type LongPlanDay } from '../engine/longPlan';
 
 export interface DayPlan {
   date: string;
@@ -42,6 +43,7 @@ interface ScheduleState {
   goToday: () => void;
   dismissToast: () => void;
   applyPlan: (draft: PlanDraft) => void;
+  applyLongPlan: (days: LongPlanDay[]) => void;
   moveTask: (id: string, deltaMinutes: number) => void;
   resizeTask: (id: string, duration: number) => void;
   removeTask: (id: string) => void;
@@ -99,6 +101,31 @@ export const useScheduleStore = create<ScheduleState>()(
           backlog: [...incoming, ...get().backlog],
         });
         showToast(draft.greeting, set);
+      },
+      applyLongPlan: (days) => {
+        const plans = { ...get().plans };
+        let written = 0;
+        for (const day of days) {
+          const existing = plans[day.date]?.schedule ?? [];
+          const merged = mergeDaySchedule(existing, day.schedule);
+          if (!merged.changed) continue;
+          plans[day.date] = {
+            date: day.date,
+            greeting: plans[day.date]?.greeting || '长期计划里的一天。',
+            schedule: merged.schedule.map((item) => ({ ...item, done: item.done ?? false })),
+          };
+          written += 1;
+        }
+        if (written === 0) {
+          showToast('这些安排已经在这个时间了。', set);
+          return;
+        }
+        const first = days[0]?.date;
+        set({
+          plans,
+          ...(first ? { selectedDate: first } : {}),
+        });
+        showToast(`月历改好了，动了 ${written} 天。`, set);
       },
       moveTask: (id, deltaMinutes) => {
         const { plans, selectedDate, bufferMinutes } = get();

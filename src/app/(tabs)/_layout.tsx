@@ -21,6 +21,7 @@ export default function TabsLayout() {
         <Tabs.Screen name="index" options={{ title: '今天' }} />
         <Tabs.Screen name="calendar" options={{ title: '月历' }} />
         <Tabs.Screen name="backlog" options={{ title: '明日池' }} />
+        <Tabs.Screen name="longterm" options={{ title: '长期' }} />
       </Tabs>
       <ToastBanner message={toast} onDone={dismissToast} />
     </View>

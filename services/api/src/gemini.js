@@ -53,10 +53,10 @@ function getApiKey() {
   return String(process.env.GEMINI_API_KEY || '').trim();
 }
 
-function buildBody(systemPrompt, userPrompt, model) {
+function buildBody(systemPrompt, userPrompt, model, maxOutputTokens = 4096) {
   const generationConfig = {
     temperature: 0.3,
-    maxOutputTokens: 4096,
+    maxOutputTokens,
     responseMimeType: 'application/json',
   };
   // Lite rejects thinkingConfig; full Flash stays faster with budget 0.
@@ -70,7 +70,7 @@ function buildBody(systemPrompt, userPrompt, model) {
   };
 }
 
-async function callModel(apiKey, model, systemPrompt, userPrompt, parentSignal, perAttemptMs) {
+async function callModel(apiKey, model, systemPrompt, userPrompt, parentSignal, perAttemptMs, maxOutputTokens) {
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   parentSignal?.addEventListener('abort', onAbort, { once: true });
@@ -80,7 +80,7 @@ async function callModel(apiKey, model, systemPrompt, userPrompt, parentSignal, 
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify(buildBody(systemPrompt, userPrompt, model)),
+      body: JSON.stringify(buildBody(systemPrompt, userPrompt, model, maxOutputTokens)),
     });
     return res;
   } finally {
@@ -98,7 +98,13 @@ export async function geminiJson(systemPrompt, userPrompt, options = {}) {
   const timeoutMs = options.timeoutMs ?? 45000;
   const perAttemptMs = options.perAttemptMs ?? 18000;
   const liteOnly = options.liteOnly !== false;
-  const models = liteOnly ? GEMINI_LITE_MODELS : [...GEMINI_LITE_MODELS, ...GEMINI_FLASH_FALLBACKS];
+  const preferFlash = options.preferFlash === true;
+  const models = preferFlash
+    ? [...GEMINI_FLASH_FALLBACKS, ...GEMINI_LITE_MODELS]
+    : liteOnly
+      ? GEMINI_LITE_MODELS
+      : [...GEMINI_LITE_MODELS, ...GEMINI_FLASH_FALLBACKS];
+  const maxOutputTokens = options.maxOutputTokens ?? 4096;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -109,7 +115,7 @@ export async function geminiJson(systemPrompt, userPrompt, options = {}) {
       for (let attempt = 1; attempt <= 2; attempt += 1) {
         let res;
         try {
-          res = await callModel(apiKey, model, systemPrompt, userPrompt, controller.signal, perAttemptMs);
+          res = await callModel(apiKey, model, systemPrompt, userPrompt, controller.signal, perAttemptMs, maxOutputTokens);
         } catch (error) {
           if (error instanceof Error && error.name === 'AbortError') {
             if (controller.signal.aborted) throw error;

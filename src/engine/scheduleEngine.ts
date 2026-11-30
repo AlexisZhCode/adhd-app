@@ -377,6 +377,42 @@ export function tidyTitle(text: string): string {
   return (cleaned || text.trim()).slice(0, 32);
 }
 
+function timesCount(raw: string): number | null {
+  if (raw === '几' || raw === '好几' || raw === '多') return 3;
+  return parseCnNumber(raw);
+}
+
+function parseTimesToday(text: string): { title: string; duration: number; times: number } | null {
+  const cleaned = text.trim().replace(/[。！!？?]+$/g, '');
+  const lead = cleaned.match(/^(.{1,8}?)一天([一二两三四五六七八九十\d几多]+)次(?:([一二两三四五六七八九十\d]+)分钟)?$/);
+  const trail = cleaned.match(/^一天([一二两三四五六七八九十\d几多]+)次(.{1,8}?)(?:([一二两三四五六七八九十\d]+)分钟)?$/);
+  const match = lead ?? trail;
+  if (!match) return null;
+  const title = (lead ? match[1] : match[2]).replace(/^(?:就|去|要|把|将|想)\s*/, '').trim();
+  const times = timesCount(lead ? match[2] : match[1]);
+  const minutes = match[3] ? parseCnNumber(match[3]) : 10;
+  if (!title || times == null || times <= 0 || minutes == null || minutes <= 0) return null;
+  return {
+    title: title.slice(0, 12),
+    duration: Math.max(10, Math.min(30, Math.round(minutes))),
+    times: Math.min(6, Math.round(times)),
+  };
+}
+
+function emphasizedTokens(text: string): string[] {
+  const tokens: string[] = [];
+  for (const match of text.matchAll(/([\u4e00-\u9fffA-Za-z]{1,8})[！!]/g)) {
+    const token = match[1].replace(/^(?:就|去|要|把|将|想)/, '').trim();
+    if (token) tokens.push(token);
+  }
+  return tokens;
+}
+
+function mentions(token: string, title: string): boolean {
+  if (title.includes(token)) return true;
+  return token.length >= 2 && title.includes(token.slice(-1));
+}
+
 function parseRepeatingHabit(text: string): { title: string; duration: number; every: number } | null {
   const match = text.trim().match(
     /每(?:隔)?\s*([一二两三四五六七八九十\d]+)\s*个?\s*(?:小时|钟头)\s*(.{1,12}?)\s*([一二两三四五六七八九十\d]+)\s*分钟/,
@@ -442,6 +478,67 @@ export function withRepeatingHabits(
     }
   }
   return next.sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+}
+
+/** Repeat “几次”, and put an insisted-on activity back on today if it still fits. */
+export function shapeSpokenPlan(
+  text: string,
+  plan: PlanDraft,
+  options: { date: string; now?: Date },
+): PlanDraft {
+  let schedule = withRepeatingHabits(text, plan.schedule, options);
+  const backlog = [...plan.backlog];
+  const earliest = planningEarliest(options.date, options.now);
+  const dayEnd = 22 * 60;
+  const repeats = splitClauses(text)
+    .map(parseTimesToday)
+    .filter((habit): habit is NonNullable<typeof habit> => habit != null)
+    .filter((habit, index, all) => all.findIndex((other) => other.title === habit.title) === index);
+
+  for (const habit of repeats) {
+    const have = schedule.filter((item) => item.title.includes(habit.title)).length;
+    for (let index = have; index < habit.times; index += 1) {
+      const target = earliest + Math.round(((dayEnd - earliest) * (index + 1)) / (habit.times + 1));
+      const at = firstOpen(schedule, Math.max(target, earliest), habit.duration, Math.min(dayEnd, target + 90));
+      if (at == null) continue;
+      schedule.push({
+        id: `tmp_times_${schedule.length}`,
+        title: habit.title,
+        startTime: minutesToTime(at),
+        endTime: minutesToTime(at + habit.duration),
+        duration: habit.duration,
+        type: inferType(habit.title),
+        isFlexible: true,
+      });
+    }
+  }
+
+  for (const token of emphasizedTokens(text)) {
+    if (schedule.some((item) => mentions(token, item.title))) continue;
+    const index = backlog.findIndex((item) => mentions(token, item));
+    if (index < 0) continue;
+    const raw = backlog[index];
+    const type = inferType(raw);
+    const duration = defaultDuration(raw, type);
+    const at = firstOpen(schedule, earliest, duration, dayEnd);
+    if (at == null) continue;
+    backlog.splice(index, 1);
+    schedule.push({
+      id: `tmp_emphasis_${schedule.length}`,
+      title: tidyTitle(raw).slice(0, 18),
+      startTime: minutesToTime(at),
+      endTime: minutesToTime(at + duration),
+      duration,
+      type,
+      isFlexible: type !== 'break',
+    });
+  }
+
+  return {
+    ...plan,
+    backlog,
+    schedule: assignIds(schedule.sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime))),
+  };
 }
 
 function isBacklogClause(text: string): boolean {
@@ -552,7 +649,7 @@ export function planFromText(
   let order = 0;
 
   for (const clause of splitClauses(text)) {
-    if (parseRepeatingHabit(clause)) continue;
+    if (parseRepeatingHabit(clause) || parseTimesToday(clause)) continue;
     if (isBacklogClause(clause)) {
       backlog.push(tidyTitle(clause));
       continue;
@@ -655,13 +752,13 @@ export function planFromText(
     }
   }
 
-  const schedule = assignIds(withRepeatingHabits(text, placed.filter((item) => !isFillerBreak(item)), options));
+  const schedule = assignIds(placed.filter((item) => !isFillerBreak(item)));
   let greeting = '排好了。';
   if (shifted) greeting = '来不及的挪到后面了。';
   else if (schedule.length === 0 && backlog.length > 0) greeting = '这些先放进明日池。';
   else if (schedule.length === 0) greeting = '说一下今天要做的事。';
 
-  return { greeting, schedule, backlog };
+  return shapeSpokenPlan(text, { greeting, schedule, backlog }, options);
 }
 
 export function normalizeAiPlan(raw: unknown, bufferMinutes: number): PlanDraft {
@@ -759,10 +856,13 @@ E. 治疗师例外/情绪备注：最多一个可选短块，或放 backlog；�
 4. 任务之间留 15–30 分钟空档，空档不要写成 schedule 条目。禁止「缓一缓」「放空一会儿」这类占位卡片。只有用户明确要做的事（吃饭、喝咖啡、午睡）才能是 type=break。
 5. “如果有空”“心情允许”“天气允许”这类弹性事项：可排一个短块，否则放 backlog。
 6. 用户说的重复短习惯（每隔若干小时做一件若干分钟的事）要按那个间隔拆成多次短任务，从现在之后排到 22:00。标题用那件事本身，时长用用户说的分钟数。不要并成一个长任务，也不要丢掉。这些短任务不算进 4–7 个行动块。
-7. 不要把开始时间排到“现在”之前。
-8. 标题要短、可执行，尽量 ≤18 字。禁止粘贴整句 note / bullet 原文。
-9. greeting 只用一句中文，不超过 42 个字。
-10. 只输出一个合法 JSON 对象，不要 Markdown，不要解释。
+7. 「一天几次」「多几次」表示在今天剩下的时间里重复几次，均匀排到 22:00 之前。「几」按 3 次。不要只排一次。
+8. 用户用「！」强调的事，只要 22:00 前还排得下，必须放进 schedule，不要放 backlog。
+9. 不要因为已经是下午或晚上就只留一件轻松的事。今天还来得及的活动照常排上。只有那个时段已经过去、挪到后面也做不了的，才放 backlog。
+10. 不要把开始时间排到“现在”之前。
+11. 标题要短、可执行，尽量 ≤18 字。禁止粘贴整句 note / bullet 原文。
+12. greeting 只用一句中文，不超过 42 个字。
+13. 只输出一个合法 JSON 对象，不要 Markdown，不要解释。
 
 JSON 结构：
 {
@@ -789,7 +889,7 @@ export function buildUserPrompt(input: string, date: string, now: Date, bufferMi
   const clock = minutesToTime(now.getHours() * 60 + now.getMinutes());
   return `今天的日期是 ${formatDayLabel(date, formatDate(now))}（${date}）。现在当地时间 ${clock}。
 请把下面这段话排进 ${date} 这一天。任务之间留大约 ${bufferMinutes} 分钟空档，不要把空档写成「缓一缓」或「放空一会儿」。
-如果用户说每隔一段时间做一件短事，按那个间隔拆成多次，不要合成一块。
+如果用户说每隔一段时间做一件短事，或说一天要做几次，按次数拆开，不要只排一次。用户用「！」强调的事，今天还来得及就排上，不要放进 backlog。
 如果某个时段已经过去，不要把它排在现在之前。
 
 重要：这是目标/约束/备注的混合文本。请先分类再排程；不要把指令、抱怨或治疗师原话直接写成任务标题。

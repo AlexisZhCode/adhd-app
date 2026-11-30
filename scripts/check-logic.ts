@@ -6,6 +6,7 @@ import {
   dailyWindow,
   freeSlots,
   planFromText,
+  shapeSpokenPlan,
   removeItem,
   resizeItem,
   timeToMinutes,
@@ -88,6 +89,40 @@ assert(looks.length >= 4, `expected repeated 远眺, got ${looks.map((item) => i
 assert(looks.every((item) => item.duration === 10), JSON.stringify(looks));
 assert(!gaze.schedule.some((item) => /每两个小时/.test(item.title)), gaze.schedule.map((item) => item.title).join(' / '));
 assert(findOverlap(gaze.schedule) == null, findOverlap(gaze.schedule) ?? '');
+
+const several = planFromText('远眺一天几次。跳舞！', {
+  date: '2026-11-02',
+  now: new Date(2026, 10, 2, 15, 7),
+  bufferMinutes: 20,
+});
+const gazeToday = several.schedule.filter((item) => item.title.includes('远眺'));
+assert(gazeToday.length >= 3, `expected several 远眺, got ${gazeToday.map((item) => item.startTime).join(',')}`);
+assert(several.schedule.some((item) => item.title.includes('跳舞')), several.schedule.map((item) => item.title).join(' / '));
+assert(findOverlap(several.schedule) == null, findOverlap(several.schedule) ?? '');
+
+const rescued = shapeSpokenPlan(
+  '下午想去地下室练一小时爵士舞。跳舞！远眺一天几次',
+  {
+    greeting: '现在时间有点晚了。',
+    schedule: [
+      {
+        id: 'task_1',
+        title: '远眺放松眼睛',
+        startTime: '20:15',
+        endTime: '20:25',
+        duration: 10,
+        type: 'physical',
+        isFlexible: true,
+      },
+    ],
+    backlog: ['地下室练一小时爵士舞'],
+  },
+  { date: '2026-11-30', now: new Date(2026, 10, 30, 15, 7) },
+);
+assert(rescued.backlog.length === 0, `dance stayed in backlog: ${rescued.backlog.join(' / ')}`);
+assert(rescued.schedule.some((item) => /舞/.test(item.title)), rescued.schedule.map((item) => item.title).join(' / '));
+assert(rescued.schedule.filter((item) => item.title.includes('远眺')).length >= 3, rescued.schedule.map((item) => `${item.startTime} ${item.title}`).join(' | '));
+assert(findOverlap(rescued.schedule) == null, findOverlap(rescued.schedule) ?? '');
 assert(focusBlocks.every((item) => item.duration <= 45), 'a focus block ran past 45 minutes');
 assert(findOverlap(longFocus.schedule) == null, findOverlap(longFocus.schedule) ?? '');
 

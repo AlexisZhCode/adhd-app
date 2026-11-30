@@ -77,6 +77,17 @@ const longFocus = planFromText('上午专心写三小时代码', {
 });
 const focusBlocks = longFocus.schedule.filter((item) => item.type === 'high_energy');
 assert(focusBlocks.length >= 3, `expected split blocks, got ${focusBlocks.map((item) => item.duration).join(',')}`);
+
+const gaze = planFromText('上午喝杯咖啡顺便把 VaaS 监控大盘的那个 Bug 查一下。每两个小时远眺10分钟。', {
+  date: '2026-11-02',
+  now: new Date(2026, 10, 2, 8, 30),
+  bufferMinutes: 20,
+});
+const looks = gaze.schedule.filter((item) => item.title === '远眺');
+assert(looks.length >= 4, `expected repeated 远眺, got ${looks.map((item) => item.startTime).join(',')}`);
+assert(looks.every((item) => item.duration === 10), JSON.stringify(looks));
+assert(!gaze.schedule.some((item) => /每两个小时/.test(item.title)), gaze.schedule.map((item) => item.title).join(' / '));
+assert(findOverlap(gaze.schedule) == null, findOverlap(gaze.schedule) ?? '');
 assert(focusBlocks.every((item) => item.duration <= 45), 'a focus block ran past 45 minutes');
 assert(findOverlap(longFocus.schedule) == null, findOverlap(longFocus.schedule) ?? '');
 

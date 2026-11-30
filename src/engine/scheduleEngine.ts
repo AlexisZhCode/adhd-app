@@ -377,6 +377,73 @@ export function tidyTitle(text: string): string {
   return (cleaned || text.trim()).slice(0, 32);
 }
 
+function parseRepeatingHabit(text: string): { title: string; duration: number; every: number } | null {
+  const match = text.trim().match(
+    /每(?:隔)?\s*([一二两三四五六七八九十\d]+)\s*个?\s*(?:小时|钟头)\s*(.{1,12}?)\s*([一二两三四五六七八九十\d]+)\s*分钟/,
+  );
+  if (!match) return null;
+  const hours = parseCnNumber(match[1]);
+  const minutes = parseCnNumber(match[3]);
+  const title = match[2].replace(/^(?:就|去|要|把|将)\s*/, '').trim();
+  if (hours == null || hours <= 0 || minutes == null || minutes <= 0 || title.length < 1) return null;
+  return {
+    title: title.slice(0, 12),
+    duration: Math.max(10, Math.min(30, Math.round(minutes))),
+    every: Math.round(hours * 60),
+  };
+}
+
+function firstOpen(schedule: ScheduleItem[], start: number, duration: number, latest: number): number | null {
+  let at = alignForward(start);
+  const sorted = [...schedule].sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+  for (const item of sorted) {
+    const itemStart = timeToMinutes(item.startTime);
+    const itemEnd = timeToMinutes(item.endTime);
+    if (at + duration <= itemStart) break;
+    if (at < itemEnd) at = alignForward(itemEnd);
+  }
+  if (at + duration > 23 * 60 || at > latest) return null;
+  return at;
+}
+
+/** Expand “every N hours, do X for M minutes” into short blocks. */
+export function withRepeatingHabits(
+  text: string,
+  schedule: ScheduleItem[],
+  options: { date: string; now?: Date },
+): ScheduleItem[] {
+  const habits = splitClauses(text)
+    .map(parseRepeatingHabit)
+    .filter((habit): habit is NonNullable<typeof habit> => habit != null)
+    .filter((habit, index, all) => all.findIndex((other) => other.title === habit.title && other.every === habit.every) === index);
+  if (habits.length === 0) return schedule;
+
+  let next = schedule.filter(
+    (item) => !habits.some((habit) => item.title.includes(habit.title) && /每(?:隔)?/.test(item.title) && item.duration >= habit.every / 2),
+  );
+  const earliest = planningEarliest(options.date, options.now);
+  for (const habit of habits) {
+    for (let target = Math.ceil(earliest / habit.every) * habit.every; target <= 22 * 60; target += habit.every) {
+      const already = next.some(
+        (item) => item.title.includes(habit.title) && Math.abs(timeToMinutes(item.startTime) - target) <= habit.every / 2,
+      );
+      if (already) continue;
+      const at = firstOpen(next, Math.max(target, earliest), habit.duration, target + 75);
+      if (at == null) continue;
+      next.push({
+        id: `tmp_habit_${next.length}`,
+        title: habit.title,
+        startTime: minutesToTime(at),
+        endTime: minutesToTime(at + habit.duration),
+        duration: habit.duration,
+        type: 'low_energy',
+        isFlexible: true,
+      });
+    }
+  }
+  return next.sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+}
+
 function isBacklogClause(text: string): boolean {
   return /如果有空|有空就|有空的话|有余力|精力不够|来不及就算|心情允许|天气允许|if i have (the )?time|if there's time|maybe later/i.test(
     text,
@@ -485,6 +552,7 @@ export function planFromText(
   let order = 0;
 
   for (const clause of splitClauses(text)) {
+    if (parseRepeatingHabit(clause)) continue;
     if (isBacklogClause(clause)) {
       backlog.push(tidyTitle(clause));
       continue;
@@ -587,7 +655,7 @@ export function planFromText(
     }
   }
 
-  const schedule = assignIds(placed.filter((item) => !isFillerBreak(item)));
+  const schedule = assignIds(withRepeatingHabits(text, placed.filter((item) => !isFillerBreak(item)), options));
   let greeting = '排好了。';
   if (shifted) greeting = '来不及的挪到后面了。';
   else if (schedule.length === 0 && backlog.length > 0) greeting = '这些先放进明日池。';
@@ -624,7 +692,10 @@ export function normalizeAiPlan(raw: unknown, bufferMinutes: number): PlanDraft 
       const endText = String(item.endTime ?? '');
       duration = /^\d{1,2}:\d{2}$/.test(endText) ? timeToMinutes(endText) - start : 45;
     }
-    duration = Math.max(15, Math.min(180, snapMinutes(duration)));
+    duration = Math.round(duration);
+    if (!Number.isFinite(duration) || duration < 10) duration = 10;
+    if (duration > 180) duration = 180;
+    if (duration >= 15) duration = Math.max(15, snapMinutes(duration));
     draft.push({
       id: String(item.id ?? ''),
       title: title.slice(0, 28),
@@ -687,10 +758,11 @@ E. 治疗师例外/情绪备注：最多一个可选短块，或放 backlog；�
 3. 每天从目标里挑几件真正推进的事（通常 4–7 个行动块），其余放 backlog。
 4. 任务之间留 15–30 分钟空档，空档不要写成 schedule 条目。禁止「缓一缓」「放空一会儿」这类占位卡片。只有用户明确要做的事（吃饭、喝咖啡、午睡）才能是 type=break。
 5. “如果有空”“心情允许”“天气允许”这类弹性事项：可排一个短块，否则放 backlog。
-6. 不要把开始时间排到“现在”之前。
-7. 标题要短、可执行，尽量 ≤18 字。禁止粘贴整句 note / bullet 原文。
-8. greeting 只用一句中文，不超过 42 个字。
-9. 只输出一个合法 JSON 对象，不要 Markdown，不要解释。
+6. 用户说的重复短习惯（每隔若干小时做一件若干分钟的事）要按那个间隔拆成多次短任务，从现在之后排到 22:00。标题用那件事本身，时长用用户说的分钟数。不要并成一个长任务，也不要丢掉。这些短任务不算进 4–7 个行动块。
+7. 不要把开始时间排到“现在”之前。
+8. 标题要短、可执行，尽量 ≤18 字。禁止粘贴整句 note / bullet 原文。
+9. greeting 只用一句中文，不超过 42 个字。
+10. 只输出一个合法 JSON 对象，不要 Markdown，不要解释。
 
 JSON 结构：
 {
@@ -717,6 +789,7 @@ export function buildUserPrompt(input: string, date: string, now: Date, bufferMi
   const clock = minutesToTime(now.getHours() * 60 + now.getMinutes());
   return `今天的日期是 ${formatDayLabel(date, formatDate(now))}（${date}）。现在当地时间 ${clock}。
 请把下面这段话排进 ${date} 这一天。任务之间留大约 ${bufferMinutes} 分钟空档，不要把空档写成「缓一缓」或「放空一会儿」。
+如果用户说每隔一段时间做一件短事，按那个间隔拆成多次，不要合成一块。
 如果某个时段已经过去，不要把它排在现在之前。
 
 重要：这是目标/约束/备注的混合文本。请先分类再排程；不要把指令、抱怨或治疗师原话直接写成任务标题。

@@ -4,7 +4,7 @@ import { closeOverlay } from '../closeOverlay';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PillButton } from '../components/PillButton';
 import { SoftFrame } from '../components/SoftFrame';
-import { planFromText, SAMPLE_PROMPT, type PlanDraft } from '../engine/scheduleEngine';
+import { planFromText, SAMPLE_PROMPT, withRepeatingHabits, type PlanDraft } from '../engine/scheduleEngine';
 import { planWithApi } from '../services/gemini';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { colors, fonts, typeMeta } from '../theme';
@@ -44,7 +44,10 @@ export default function ComposeScreen() {
           setNote(`AI 排程暂时没接上（${detail}），先用缓缓本地节奏。`);
         }
       }
-      setDraft(next);
+      setDraft({
+        ...next,
+        schedule: withRepeatingHabits(input, next.schedule, { date: selectedDate, now }),
+      });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '这次没有排成');
     } finally {
